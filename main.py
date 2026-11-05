@@ -1,7 +1,10 @@
 import tkinter as tk
+import csv
 from tkinter import messagebox
 from models import courses
 from tkinter import simpledialog
+from tkinter import filedialog
+from datetime import datetime
 
 window = tk.Tk()
 window.title('PiPresent')
@@ -9,16 +12,17 @@ window.geometry('900x600')
 
 active_course = None
 attendance = {}
+session_finalized = False
 
 #functions
 def login():
     global active_course
+    global session_finalized
     professor_id = professor_entry.get()
     code = code_entry.get()
 
-    if professor_entry.get() == '':
+    if professor_id == '':
         messagebox.showinfo('Error', 'Please enter a valid professor ID.')
-
     if len(code) != 6:
         messagebox.showinfo('Invalid Code', 'Please enter a 6-digit code.')
         return
@@ -31,13 +35,14 @@ def login():
             course_label.config(text = f'{course.course_id} - {course.course_name}')
 
             attendance.clear()
+            session_finalized = False
             load_roster(course)
+            update_headcount()
 
             login_frame.pack_forget()
             dashboard_frame.pack(expand = True, fill = 'both')
             return
-    messagebox.showinfo('Invalid Code', 'Course code not recognized.')
-
+    messagebox.showinfo('Invalid', 'Professor ID or Course code not recognized.')
 
 def logout():
     global active_course
@@ -45,6 +50,7 @@ def logout():
     code_entry.delete(0, tk.END)
     login_frame.pack(expand = True)
     active_course = None
+    student_id_entry.delete(0, tk.END)
 
 def validate_code(code):
     return code.isdigit() and len(code) <= 6 or code == ''
@@ -54,17 +60,27 @@ def load_roster(course):
     roster_listbox.delete(0, tk.END)
 
     for student in course.students:
-        status = attendance.get(student.student_id, 'Not Checked In')
+        record = attendance.get(student.student_id)
+
+        if record is None:
+            status = 'Not Checked In'
+            arrival = '--'
+        else:
+            status = record['status']
+            arrival = record['arrival']
 
         roster_listbox.insert(tk.END,
-                              f'{student.student_id}  |  {student.name}  |  Seat {student.seat_number}  |  {status}'
+                              f'{student.student_id}  |  {student.name}  |  Seat {student.seat_number}  |  {status}  |  {arrival}'
                               )
 
 def check_in_student():
     if active_course is None:
         messagebox.showinfo('Error', 'No active course selected.')
         return
-
+    if session_finalized:
+        messagebox.showinfo('Notice', 'Attendance is Finalized.'
+                            )
+        return
     student_id = student_id_entry.get().strip()
 
     if student_id == '':
@@ -72,45 +88,133 @@ def check_in_student():
         return
     for student in active_course.students:
         if student.student_id == student_id:
-            if attendance.get(student_id) =='Present':
+            if student_id in attendance:
                 messagebox.showinfo(
                     'Already Checked In',
                     'This student has already been checked in.'
                 )
-        else:
-            messagebox.showinfo('Error', 'This student is not enrolled to this course.')
-            return
-        professor_code = simpledialog.askstring(
-            'Professor Authorization',
-            'Enter your course access code',
-            show='*',
-            parent=window
-        )
-        if professor_code is None:
-            return
+                return
 
-        if professor_code !=active_course.access_code:
+            professor_code = simpledialog.askstring(
+                'Professor Authorization',
+                'Enter your course access code',
+                show='*',
+                parent=window
+            )
+            if professor_code is None:
+                return
+
+            if professor_code !=active_course.access_code:
+                messagebox.showinfo(
+                    'Authorization Failed',
+                    'Incorrect course access code.'
+                )
+                return
+            attendance[student_id] = {
+                'status' : 'Present',
+                'arrival': datetime.now().strftime('%I:%M:%S %p')
+            }
+
+            load_roster(active_course)
+            update_headcount()
+
+            student_id_entry.delete(0, tk.END)
+
             messagebox.showinfo(
-                'Authorization Failed',
-                'Incorrect course access code.'
+                'Success',
+                f'{student.name} has been checked in.'
             )
             return
-        attendance[student_id] = 'Present'
-
-        load_roster(active_course)
-
-        student_id_entry.delete(0, tk.END)
-
-        messagebox.showinfo(
-            'Success',
-            f'{student.name} has been checked in.'
-        )
-        return
     messagebox.showinfo(
         'Invalid Student ID',
         'This student is not enrolled in this course.'
     )
 
+def update_headcount():
+    if active_course is None:
+        return
+
+    checked_in = 0
+
+    for student in active_course.students:
+        if student.student_id in attendance:
+            if attendance[student.student_id]['status'] == 'Present':
+                checked_in += 1
+
+    total_students = len(active_course.students)
+
+    attendance_label.config(text = f'Checked in: {checked_in}/{total_students}')
+
+def finalize_attendance():
+    global session_finalized
+
+    if active_course is None:
+        return
+
+    if session_finalized:
+        messagebox.showinfo('Notice', 'Attendance already finalized.')
+        return
+
+    for student in active_course.students:
+        if student.student_id not in attendance:
+            attendance[student.student_id] = {
+                'status' : 'Absent',
+                'arrival': '--'
+            }
+    session_finalized = True
+
+    load_roster(active_course)
+    update_headcount()
+
+    export_choice = messagebox.askyesno('Attendance Finalized', 'Attendance has been finalized for this session.\n\n'
+                        'Would you like to export the attendance report as a CSV file?'
+                                        )
+    if export_choice:
+        export_attendance()
+
+def export_attendance():
+    if active_course is None:
+        return
+
+    if not session_finalized:
+        messagebox.showinfo('Session Not Finalized', 'Finalize attendance before exporting.'
+                            )
+        return
+
+    filename = filedialog.asksaveasfilename(
+        defaultextension = '.csv',
+        filetypes = [('CSV files', '*.csv')],
+        initialfile=f'{active_course.course_id}_{datetime.now():%Y-%m-%d}.csv'
+    )
+    if not filename:
+        return
+
+    with open(filename, 'w', newline='', encoding='utf-8') as file:
+        writer = csv.writer(file)
+
+        writer.writerow([
+            'Student ID',
+            'Name',
+            'Seat',
+            'Status',
+            'Arrival'
+        ])
+        for student in active_course.students:
+            record = attendance[student.student_id]
+
+            writer.writerow([
+                student.student_id,
+                student.name,
+                student.seat_number,
+                record['status'],
+                record['arrival']
+            ])
+    messagebox.showinfo(
+        'Export Successful',
+        'Attendance exported successfully.'
+    )
+
+########################################################################################################################
 #gui
 
 login_frame = tk.Frame(window)
@@ -142,52 +246,89 @@ login_button.grid(row = 5, column = 0, pady = 20)
 #dashboard ui
 
 dashboard_frame = tk.Frame(window)
+
+header_frame = tk.Frame(dashboard_frame)
+header_frame.pack(fill='x', padx=5, pady=5)
+
 dashboard_title = tk.Label(dashboard_frame,
                            text = 'Attendance Dashboard',
                            font = ('Segoe UI', 12,))
 dashboard_title.pack(pady = 20)
 
-course_label = tk.Label(dashboard_frame,
+course_label = tk.Label(header_frame,
                          text = 'No course selected',
                          font=('Segoe UI', 16))
-course_label.pack(pady = 10)
+course_label.pack(side='left', pady = 10)
 
-# student roster
+content_frame = tk.Frame(dashboard_frame)
+content_frame.pack(fill = 'both', expand = True, padx = 5, pady = 5)
 
-roster_label = tk.Label(dashboard_frame,
+
+
+#Left column: student roster
+
+roster_frame = tk.Frame(content_frame)
+roster_frame.pack(side='left',
+                  fill='both',
+                  padx=10
+                  )
+
+#right column professor controls
+control_frame = tk.Frame(content_frame)
+control_frame.pack(side='right',
+                   expand=True,
+                   fill='y',
+                   padx=10)
+
+roster_label = tk.Label(roster_frame,
                         text = 'Student roster',
                         font = ('Segoe UI', 16, 'bold')
                         )
 roster_label.pack(pady = 10)
 
-roster_listbox = tk.Listbox(dashboard_frame,
-                            width = 55,
+roster_listbox = tk.Listbox(roster_frame,
+                            width = 70,
                             height = 10,
-                            font = ('Segoe UI', 11)
+                            font = ('Segoe UI', 11),
+                            justify = tk.CENTER,
                             )
 
 roster_listbox.pack(pady = 10)
 
-checkin_label = tk.Label(dashboard_frame,
+
+attendance_label = tk.Label(control_frame,
+                            text='Head Count: 0/0',
+                            font=('Segoe UI', 14, 'bold')
+                            )
+attendance_label.pack(pady = 10)
+
+checkin_label = tk.Label(control_frame,
                          text = 'Student ID Check-In',
                          font = ('Segoe UI', 12, 'bold')
                          )
 checkin_label.pack(pady = 5)
 
-student_id_entry = tk.Entry(dashboard_frame,
+student_id_entry = tk.Entry(control_frame,
                             width = 25)
 student_id_entry.pack(pady = 5)
 
-checkin_button = tk.Button(dashboard_frame,
+checkin_button = tk.Button(control_frame,
                            text = 'Check In',
                            command = check_in_student)
 
 checkin_button.pack(pady = 5)
 
-logout_button = tk.Button(dashboard_frame,
+finalize_button = tk.Button(dashboard_frame,
+                            text = 'Finalize',
+                            font = ('Segoe UI', 12, 'bold'),
+                            command= finalize_attendance
+                            )
+finalize_button.pack(pady = 5)
+
+logout_button = tk.Button(header_frame,
                           text = 'Logout',
                           command = logout,)
-logout_button.pack(pady = 10)
+logout_button.pack(side = 'right', pady = 10)
 
 
 window.mainloop()
