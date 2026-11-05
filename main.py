@@ -16,6 +16,9 @@ def login():
     professor_id = professor_entry.get()
     code = code_entry.get()
 
+    if professor_entry.get() == '':
+        messagebox.showinfo('Error', 'Please enter a valid professor ID.')
+
     if len(code) != 6:
         messagebox.showinfo('Invalid Code', 'Please enter a 6-digit code.')
         return
@@ -108,9 +111,7 @@ def check_in_student():
         'This student is not enrolled in this course.'
     )
 
-
-
-
+#gui
 
 login_frame = tk.Frame(window)
 login_frame.pack(expand = True)
