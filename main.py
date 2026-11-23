@@ -41,6 +41,7 @@ def login():
 
             login_frame.pack_forget()
             dashboard_frame.pack(expand = True, fill = 'both')
+            student_id_entry.focus_set()
             return
     messagebox.showinfo('Invalid', 'Professor ID or Course code not recognized.')
 
@@ -73,15 +74,25 @@ def load_roster(course):
                               f'{student.student_id}  |  {student.name}  |  Seat {student.seat_number}  |  {status}  |  {arrival}'
                               )
 
-def check_in_student():
+def record_attendance(student):
+    attendance[student.student_id] = {
+        'status' : 'Present',
+        'arrival': datetime.now().strftime('%I:%M:%S %p')
+
+    }
+    load_roster(active_course)
+    update_headcount()
+    student_id_entry.focus_set()
+
+def check_in_student(event = None):
     if active_course is None:
         messagebox.showinfo('Error', 'No active course selected.')
         return
     if session_finalized:
-        messagebox.showinfo('Notice', 'Attendance is Finalized.'
-                            )
+        messagebox.showinfo('Notice', 'Attendance is Finalized.')
         return
     student_id = student_id_entry.get().strip()
+    student_id_entry.delete(0, tk.END)
 
     if student_id == '':
         messagebox.showinfo('Error', 'Please enter a student ID.')
@@ -94,35 +105,56 @@ def check_in_student():
                     'This student has already been checked in.'
                 )
                 return
+            record_attendance(student)
+            return
+    messagebox.showinfo(
+        'Invalid Student ID',
+        'This student is not enrolled in this course.'
+    )
 
+def manual_checkin():
+    if active_course is None:
+        messagebox.showinfo('Error', 'No active course selected.')
+        return
+    if session_finalized:
+        messagebox.showinfo('Notice', 'Attendance is Finalized.')
+        return
+    student_id = simpledialog.askstring('Manual Check-In',
+                                        'Enter the student ID:',
+                                        parent = window)
+    if student_id is None:
+        return
+    student_id = student_id.strip()
+    if student_id == '':
+        messagebox.showinfo('Error', 'Please enter a student ID.')
+        return
+    for student in active_course.students:
+        if student.student_id == student_id:
+
+            if student_id in attendance:
+                messagebox.showinfo(
+                    'Already Checked In',
+                    'This student has already been checked in.'
+                )
+                return
             professor_code = simpledialog.askstring(
                 'Professor Authorization',
-                'Enter your course access code',
-                show='*',
-                parent=window
+                'Enter Access code:',
+                show = '*',
+                parent = window
             )
             if professor_code is None:
                 return
-
-            if professor_code !=active_course.access_code:
+            if professor_code != active_course.access_code:
                 messagebox.showinfo(
                     'Authorization Failed',
-                    'Incorrect course access code.'
+                    'Incorrect course access code'
                 )
                 return
-            attendance[student_id] = {
-                'status' : 'Present',
-                'arrival': datetime.now().strftime('%I:%M:%S %p')
-            }
-
-            load_roster(active_course)
-            update_headcount()
-
-            student_id_entry.delete(0, tk.END)
-
+            record_attendance(student)
             messagebox.showinfo(
                 'Success',
-                f'{student.name} has been checked in.'
+                f'{student.name} has been checked in manually.'
             )
             return
     messagebox.showinfo(
@@ -303,7 +335,7 @@ attendance_label = tk.Label(control_frame,
 attendance_label.pack(pady = 10)
 
 checkin_label = tk.Label(control_frame,
-                         text = 'Student ID Check-In',
+                         text = 'Scan Student ID',
                          font = ('Segoe UI', 12, 'bold')
                          )
 checkin_label.pack(pady = 5)
@@ -311,10 +343,12 @@ checkin_label.pack(pady = 5)
 student_id_entry = tk.Entry(control_frame,
                             width = 25)
 student_id_entry.pack(pady = 5)
+student_id_entry.bind('<Return>', check_in_student)
 
 checkin_button = tk.Button(control_frame,
-                           text = 'Check In',
-                           command = check_in_student)
+                           text = 'Manual Check-in',
+                           command = manual_checkin
+                           )
 
 checkin_button.pack(pady = 5)
 
