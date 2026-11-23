@@ -18,11 +18,11 @@ class Professor:
         self.name = name
 #TESTING
 
-professor1 = Professor('PROF0001', 'Mardini')
-student1 = Student('TEST001', 'John Doe', 1)
-student2 = Student('TEST002', 'Jane Doe', 2)
-student3 = Student('TEST003', '', 3)
-student4 = Student('TEST004', 'Jaden Grumme', 4)
+professor1 = Professor('001', 'Mardini')
+student1 = Student('H01350283', 'Bryson Spotsville', 1)
+student2 = Student('H01359845', 'Jaden Grumme', 2)
+student3 = Student('H01343072', 'Zach Moore', 3)
+student4 = Student('TEST004', 'John Doe', 4)
 roster = [student1, student2, student3]
 roster2 = [student4]
 
