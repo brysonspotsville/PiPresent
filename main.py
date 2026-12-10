@@ -2,6 +2,7 @@ import tkinter as tk
 import csv
 from tkinter import messagebox
 from models import courses
+from scanner_sensor import ScannerSensor
 from tkinter import simpledialog
 from tkinter import filedialog
 from datetime import datetime
@@ -13,6 +14,7 @@ window.geometry('900x600')
 active_course = None
 attendance = {}
 session_finalized = False
+flagged_ids = set()
 
 #functions
 def login():
@@ -93,6 +95,17 @@ def check_in_student(event = None):
         return
     student_id = student_id_entry.get().strip()
     student_id_entry.delete(0, tk.END)
+    
+    if student_id:
+        suspicious_scan = scanner_sensor.register_scan(student_id)
+        
+    if suspicious_scan:
+        flagged_ids.update(scanner_sensor.scanned_ids)
+        
+        review_label.config(
+            text='REVIEW REQUIRED: Multiple IDs scanned',
+            fg='red'
+    )
 
     if student_id == '':
         messagebox.showinfo('Error', 'Please enter a student ID.')
@@ -246,11 +259,177 @@ def export_attendance():
         'Attendance exported successfully.'
     )
 
+def monitor_scanner():
+    person_detected = scanner_sensor.update()
+    
+    if person_detected:
+        sensor_label.config(
+        text='.',
+        font=('Segoe UI', 11, 'bold'),
+        fg='red'
+    )
+    else:
+        sensor_label.config(
+        text=' '
+    )
+        
+    window.after(100, monitor_scanner)
+    
+def review_attendance():
+    if not flagged_ids:
+        messagebox.showinfo(
+            'Attendance Review',
+            'There are no students requiring review.'
+        )
+        return
+
+    review_window = tk.Toplevel(window)
+    review_window.title('PiPresent - Attendance Review')
+    review_window.geometry('450x350')
+    
+    review_window.transient(window)
+    review_window.grab_set()
+    review_window.focus_force()
+
+    title = tk.Label(
+        review_window,
+        text='Students Flagged for Review',
+        font=('Segoe UI', 14, 'bold')
+    )
+    title.pack(pady=15)
+
+    flagged_listbox = tk.Listbox(
+        review_window,
+        width=50,
+        height=10,
+        font=('Segoe UI', 11),
+        selectmode = tk.SINGLE,
+        exportselection=False
+    )
+    flagged_listbox.pack(pady=10)
+
+    for student_id in sorted(flagged_ids):
+        flagged_listbox.insert(tk.END, student_id)
+        
+    flagged_listbox.focus_set()
+
+    
+    def undo_selected():
+        selection = flagged_listbox.curselection()
+
+        if not selection:
+            messagebox.showinfo('Notice', 'Select a student first.')
+            return
+
+        student_id = flagged_listbox.get(selection[0])
+
+        if undo_checkin(student_id):
+            flagged_ids.discard(student_id)
+            flagged_listbox.delete(selection[0])
+
+            if not flagged_ids:
+                review_label.config(
+                    text='Review Alerts: None',
+                    fg='green'
+                )
+            else:
+                review_label.config(
+                    text=f'Review Required: {len(flagged_ids)} IDs flagged',
+                    fg='red'
+                )
+    
+    def confirm_selected():
+        selection = flagged_listbox.curselection()
+
+        if not selection:
+            messagebox.showinfo('Notice', 'Select a student first.')
+            return
+
+        student_id = flagged_listbox.get(selection[0])
+
+        flagged_ids.discard(student_id)
+        flagged_listbox.delete(selection[0])
+
+        if not flagged_ids:
+            review_label.config(
+                text='Review Alerts: None',
+                fg='green'
+            )
+        else:
+            review_label.config(
+                text=f'Review Required: {len(flagged_ids)} IDs flagged',
+                fg='red'
+        )
+        
+    button_frame = tk.Frame(review_window)
+    button_frame.pack(pady=15)
+
+    
+    undo_button = tk.Button(
+        button_frame,
+        text='Undo Check-In',
+        command=undo_selected
+)
+    undo_button.pack(side='left', padx=5)
+
+    confirm_button = tk.Button(
+        button_frame,
+        text='Confirm Present',
+        command=confirm_selected
+)
+    confirm_button.pack(side='left', padx=5)
+
+    close_button = tk.Button(
+        button_frame,
+        text='Close',
+        command=review_window.destroy
+)
+    close_button.pack(side='left', padx=5)
+    
+
+
+def undo_checkin(student_id):
+    if student_id not in attendance:
+        messagebox.showinfo(
+            'Notice',
+            'This student is not currently checked in.'
+        )
+        
+
+    professor_code = simpledialog.askstring(
+        'Professor Authorization',
+        'Enter your course access code:',
+        show='*',
+        parent=window
+    )
+
+    if professor_code != active_course.access_code:
+        messagebox.showinfo(
+            'Authorization Failed',
+            'Incorrect course access code.'
+        )
+        return False
+
+    del attendance[student_id]
+
+    load_roster(active_course)
+    update_headcount()
+
+    messagebox.showinfo(
+        'Check-In Reversed',
+        f'{student_id} is now Not Checked In.'
+    )
+    return True
+def close_application():
+    scanner_sensor.close()
+    window.destroy()
 ########################################################################################################################
 #gui
 
 login_frame = tk.Frame(window)
 login_frame.pack(expand = True)
+
+scanner_sensor = ScannerSensor()
 
 title_label = tk.Label(login_frame, text = 'PiPresent', font = ('Segoe UI', 28, 'bold'))
 title_label.grid(row = 0, column = 0 , pady = 20)
@@ -352,6 +531,30 @@ checkin_button = tk.Button(control_frame,
 
 checkin_button.pack(pady = 5)
 
+sensor_label = tk.Label(
+    control_frame,
+    text='Scanner: Initializing...',
+    font = ('Segoe UI', 12, 'bold')
+    )
+
+review_label = tk.Label(
+    control_frame,
+    text='Review Alerts: None',
+    font=('Segoe UI', 12, 'bold'),
+    fg='green'
+)
+
+review_button = tk.Button(
+    control_frame,
+    text='Review Attendance',
+    font=('Segoe UI', 11, 'bold'),
+    command=review_attendance
+)
+
+sensor_label.pack(pady=30)
+review_label.pack(pady=10)
+review_button.pack(pady=10)
+
 finalize_button = tk.Button(dashboard_frame,
                             text = 'Finalize',
                             font = ('Segoe UI', 12, 'bold'),
@@ -365,4 +568,6 @@ logout_button = tk.Button(header_frame,
 logout_button.pack(side = 'right', pady = 10)
 
 
+window.after(100, monitor_scanner)
+window.protocol('WM_DELETE_WINDOW', close_application)
 window.mainloop()
